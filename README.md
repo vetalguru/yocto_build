@@ -25,7 +25,8 @@ This repository provides a fully automated Yocto (kirkstone branch) build system
 2. Run the build process:
 
    ```bash
-   .scripts/yocto_build.sh
+   $ cd scripts
+   $ ./yocto_build.sh
    ```
 
 This script will:
