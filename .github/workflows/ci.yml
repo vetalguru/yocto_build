@@ -31,7 +31,7 @@ jobs:
       - run: bats tests
 
   # A real image, booted. 6.0 is made mostly from what the Yocto Project has
-  # already built and takes 20 minutes. Its mirror had nothing for 5.0, which
+  # already built and takes 40 minutes. Its mirror had nothing for 5.0, which
   # takes two and a half hours from source: there the build is only planned,
   # unless the workflow is started by hand.
   image:

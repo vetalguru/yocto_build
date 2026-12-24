@@ -86,8 +86,8 @@ tests/lint.sh    # needs shellcheck, shfmt, yamllint and Docker
 bats tests       # needs bats and zstd
 ```
 
-CI also builds `core-image-minimal` for 6.0 with the shared state mirror and boots it. For 5.0 it reads all recipes and
-plans the build. Start the workflow by hand to build and boot 5.0 too, which takes two and a half hours.
+CI also builds `core-image-sato` for 6.0 with the shared state mirror and boots it. For 5.0 it reads all recipes and
+plans `core-image-minimal`. Start the workflow by hand to build and boot that too, which takes two and a half hours.
 
 ## License
 
