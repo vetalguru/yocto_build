@@ -1,29 +1,24 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# Runs in the container, started by yocto_build.sh in the directory with the
+# sources of one release. The arguments go to bitbake.
 
-set -e
+set -eo pipefail
 
-# Load config
-CONFIG_FILE="$(dirname "$(readlink -f "$0")")/config.cfg"
-if [ -f "$CONFIG_FILE" ]; then
-    source "$CONFIG_FILE"
-else
-    echo "❌ Missing config file: $CONFIG_FILE"
-    exit 1
-fi
+RELEASE_DIR="$PWD"
 
-cd "/home/$DOCKER_YOCTO_USER/poky"
+# The function keeps this script's arguments away from oe-init-build-env.
+enter_build_env() {
+  # shellcheck source=/dev/null
+  source "$RELEASE_DIR/openembedded-core/oe-init-build-env" "$RELEASE_DIR/build" "$RELEASE_DIR/bitbake" >/dev/null
+}
+enter_build_env
 
-# Initialize build environment
-source oe-init-build-env "$YOCTO_BUILD_DIR"
+result=0
+bitbake "$@" || result=$?
 
-# Build image
-echo "🚧 Starting Yocto build: $YOCTO_IMAGE"
-bitbake "$YOCTO_IMAGE"
-if [ $? -eq 0 ]; then
-    echo "✅ Bitbake finished successfully"
-else
-    echo "❌ Bitbake failed"
-    exit 1
-fi
+# The BitBake server outlives bitbake by a moment, to write its caches. It holds
+# this lock for as long as it runs, and the container ends with this script.
+flock --timeout 60 bitbake.lock true || true
 
-exit 0
+exit "$result"

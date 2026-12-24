@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck shfmt yamllint
+      - run: tests/lint.sh
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - run: sudo apt-get update && sudo apt-get install -y bats zstd
+      - run: bats tests
+
+  # A real image, booted. 6.0 is made mostly from what the Yocto Project has
+  # already built and takes 40 minutes. Its mirror had nothing for 5.0, which
+  # takes two and a half hours from source: there the build is only planned,
+  # unless the workflow is started by hand.
+  image:
+    name: ${{ matrix.release }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      BUILD: ${{ matrix.release == 'wrynose' || github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {release: wrynose, bitbake: "2.18", mirror: "true", image: core-image-sato}
+          - {release: scarthgap, bitbake: "2.8", mirror: "false", image: core-image-minimal}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 zstd
+      - name: Allow KVM
+        run: sudo chmod a+rw /dev/kvm
+      - name: Configure
+        run: |
+          cat >scripts/config.local.cfg <<'CONFIG'
+          YOCTO_RELEASE="${{ matrix.release }}"
+          BITBAKE_BRANCH="${{ matrix.bitbake }}"
+          YOCTO_IMAGE="${{ matrix.image }}"
+          YOCTO_USE_SSTATE_MIRROR="${{ matrix.mirror }}"
+          YOCTO_EXTRA_CONF='INHERIT += "rm_work"'
+          RUN_QEMU_AFTER_BUILD="false"
+          QEMU_GRAPHIC_MODE="false"
+          CONFIG
+          df -h .
+      - name: Parse all recipes
+        run: scripts/yocto_build.sh -p
+      - name: Plan the image
+        if: env.BUILD == 'false'
+        run: scripts/yocto_build.sh -n ${{ matrix.image }}
+      - name: Build the image
+        if: env.BUILD == 'true'
+        run: scripts/yocto_build.sh
+      - name: Boot it
+        if: env.BUILD == 'true'
+        run: tests/boot.sh
+      - name: Build again, with nothing left to do
+        if: env.BUILD == 'true'
+        run: |
+          scripts/yocto_build.sh | tee again.log
+          grep -E 'all succeeded' again.log
+          df -h .; du -sh WORKING_DIR/*
+
+  # One name to require before a merge, whatever jobs there are.
+  ci-ok:
+    if: always()
+    needs: [lint, test, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

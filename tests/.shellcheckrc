@@ -1,0 +1,5 @@
+# Stubs and expected texts hold variables that are not for this shell, and
+# bats passes variables between files.
+disable=SC2016,SC2034,SC2154
+source-path=SCRIPTDIR
+external-sources=true
