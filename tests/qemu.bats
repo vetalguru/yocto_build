@@ -13,6 +13,7 @@ make_image() {
   cat >"$DEPLOY/core-image-sato-qemux86-64.rootfs.qemuboot.conf" <<CONF
 [config_bsp]
 image_link_name = core-image-sato-qemux86-64.rootfs
+kernel_imagetype = bzImage
 qb_cpu = -cpu Skylake-Client -machine q35,i8042=off
 qb_cpu_kvm = -cpu Skylake-Client -machine q35,i8042=off
 qb_default_fstype = ext4.zst
@@ -62,6 +63,14 @@ CONF
   echo plain >"$DEPLOY/core-image-sato-qemux86-64.rootfs.ext4"
   "$SCRIPTS/qemu_run.sh"
   called qemu "file=$DEPLOY/core-image-sato-qemux86-64.rootfs.ext4,format=raw,if=virtio"
+}
+
+@test "finds the kernel by its type when the file has no name for it" {
+  make_image
+  ln -s bzImage-1 "$DEPLOY/bzImage"
+  sed -i 's/^qb_default_kernel = .*/qb_default_kernel = ${@bb.utils.contains("A", "1", "bzImage-${B}.bin", "bzImage", d)}/' "$DEPLOY"/*.qemuboot.conf
+  "$SCRIPTS/qemu_run.sh"
+  called qemu "$DEPLOY/bzImage"
 }
 
 @test "uses the drive that the machine asks for" {

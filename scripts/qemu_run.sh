@@ -30,7 +30,10 @@ boot_conf() {
 QEMU_BIN="$(boot_conf qb_system_name)"
 command -v "$QEMU_BIN" >/dev/null || die "Missing required tool: $QEMU_BIN"
 
+# Without an initramfs qb_default_kernel can hold a BitBake expression in place
+# of a name. runqemu then takes the kernel by its type, and so does this.
 KERNEL="$IMAGE_DIR/$(boot_conf qb_default_kernel)"
+[ -f "$KERNEL" ] || KERNEL="$IMAGE_DIR/$(boot_conf kernel_imagetype)"
 ROOTFS="$IMAGE_DIR/$(boot_conf image_link_name).$(boot_conf qb_default_fstype)"
 [ -f "$KERNEL" ] || die "Kernel not found: $KERNEL"
 [ -f "$ROOTFS" ] || die "Root filesystem not found: $ROOTFS"
