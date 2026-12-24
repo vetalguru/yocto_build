@@ -59,7 +59,8 @@ YOCTO_LAYERS+=("meta-raspberrypi")
 ```
 
 `YOCTO_USE_SSTATE_MIRROR="true"` takes what the Yocto Project has already built instead of building it here, which
-turns hours into minutes. It is off by default: the files come over plain HTTP and are not signed.
+turns hours into minutes for 6.0. In December 2026 the mirror had nothing for 5.0. It is off by default: the files come
+over plain HTTP and are not signed.
 
 ## Where things are
 
@@ -85,7 +86,8 @@ tests/lint.sh    # needs shellcheck, shfmt, yamllint and Docker
 bats tests       # needs bats and zstd
 ```
 
-CI also builds `core-image-minimal` for both releases, with the shared state mirror, and boots it.
+CI also builds `core-image-minimal` for 6.0 with the shared state mirror and boots it. For 5.0 it reads all recipes and
+plans the build. Start the workflow by hand to build and boot 5.0 too, which takes two and a half hours.
 
 ## License
 

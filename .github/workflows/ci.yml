@@ -30,18 +30,22 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y bats zstd
       - run: bats tests
 
-  # A real image, made mostly from the packages that the Yocto Project has
-  # already built, and booted.
+  # A real image, booted. 6.0 is made mostly from what the Yocto Project has
+  # already built and takes 20 minutes. Its mirror had nothing for 5.0, which
+  # takes two and a half hours from source: there the build is only planned,
+  # unless the workflow is started by hand.
   image:
-    name: ${{ matrix.release }} image
+    name: ${{ matrix.release }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 330
+    env:
+      BUILD: ${{ matrix.release == 'wrynose' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {release: wrynose, bitbake: "2.18"}
-          - {release: scarthgap, bitbake: "2.8"}
+          - {release: wrynose, bitbake: "2.18", mirror: "true"}
+          - {release: scarthgap, bitbake: "2.8", mirror: "false"}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 zstd
@@ -53,7 +57,7 @@ jobs:
           YOCTO_RELEASE="${{ matrix.release }}"
           BITBAKE_BRANCH="${{ matrix.bitbake }}"
           YOCTO_IMAGE="core-image-minimal"
-          YOCTO_USE_SSTATE_MIRROR="true"
+          YOCTO_USE_SSTATE_MIRROR="${{ matrix.mirror }}"
           YOCTO_EXTRA_CONF='INHERIT += "rm_work"'
           RUN_QEMU_AFTER_BUILD="false"
           QEMU_GRAPHIC_MODE="false"
@@ -61,11 +65,17 @@ jobs:
           df -h .
       - name: Parse all recipes
         run: scripts/yocto_build.sh -p
+      - name: Plan the image
+        if: env.BUILD == 'false'
+        run: scripts/yocto_build.sh -n core-image-minimal
       - name: Build the image
+        if: env.BUILD == 'true'
         run: scripts/yocto_build.sh
       - name: Boot it
+        if: env.BUILD == 'true'
         run: tests/boot.sh
       - name: Build again, with nothing left to do
+        if: env.BUILD == 'true'
         run: |
           scripts/yocto_build.sh | tee again.log
           grep -E 'all succeeded' again.log
