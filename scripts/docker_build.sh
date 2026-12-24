@@ -1,41 +1,23 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# Build the Docker image that Yocto is built in.
 
-# Include config
-source ./config.cfg
+set -euo pipefail
 
-if [ -z "$DOCKER_IMAGE_NAME" ]; then
-    echo "❌ DOCKER_IMAGE_NAME is not set in config.cfg"
-    exit 1
-fi
+# shellcheck source=lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
-# Check input argument (absolute path to Dockerfile)
-if [ -z "$1" ]; then
-    echo "❌ Please provide the full path to the Dockerfile."
-    echo "Usage: $0 /full/path/to/Dockerfile"
-    exit 1
-fi
+# BitBake refuses to run as root, and the files it makes should belong to the
+# user who started the build.
+[ "$(id -u)" -ne 0 ] || die "Run this as a regular user, not as root: BitBake refuses to run as root."
 
-DOCKERFILE_PATH="$1"
-
-# Check if Dockerfile exists
-if [ ! -f "$DOCKERFILE_PATH" ]; then
-    echo "❌ Dockerfile not found at: $DOCKERFILE_PATH"
-    exit 1
-fi
-
-# Extract directory and filename
-DOCKERFILE_DIR="$(dirname "$DOCKERFILE_PATH")"
-DOCKERFILE_NAME="$(basename "$DOCKERFILE_PATH")"
-
-# Build Docker image
-docker build -t "$DOCKER_IMAGE_NAME" -f "$DOCKERFILE_PATH" "$DOCKERFILE_DIR"
-
-# Check build result
-if [ $? -eq 0 ]; then
-    echo "✅ Docker image '$DOCKER_IMAGE_NAME' created successfully."
-else
-    echo "❌ Error occurred while building Docker image '$DOCKER_IMAGE_NAME'."
-    exit 1
-fi
-
-exit 0
+echo "🐳 Building Docker image '$DOCKER_IMAGE_NAME'..."
+docker build \
+  --tag "$DOCKER_IMAGE_NAME" \
+  --build-arg "UBUNTU_VERSION=$DOCKER_UBUNTU_VERSION" \
+  --build-arg "EXTRA_PACKAGES=${DOCKER_EXTRA_PACKAGES[*]}" \
+  --build-arg "BUILDER_UID=$(id -u)" \
+  --build-arg "BUILDER_GID=$(id -g)" \
+  "${DOCKER_BUILD_ARGS[@]}" \
+  "$ROOT_DIR/docker"
+echo "✅ Docker image '$DOCKER_IMAGE_NAME' is ready."

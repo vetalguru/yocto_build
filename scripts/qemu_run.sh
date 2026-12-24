@@ -1,69 +1,118 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# Boot the built image in QEMU. The options that depend on the machine come from
+# the qemuboot.conf file that the Yocto build puts next to the image.
 
-set -e
+set -euo pipefail
 
-# Resolve script path
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-CONFIG_FILE="$SCRIPT_DIR/config.cfg"
+# shellcheck source=lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
-# Check and load config
-if [ ! -f "$CONFIG_FILE" ]; then
-    echo "❌ config.cfg not found at: $CONFIG_FILE"
-    exit 1
-fi
-source "$CONFIG_FILE"
+IMAGE_DIR="${1:-$DEPLOY_DIR}"
+IMAGE="${2:-$YOCTO_IMAGE}"
 
-DEPLOY_DIR="$1"
+[ -d "$IMAGE_DIR" ] || die "Directory does not exist: $IMAGE_DIR
+Usage: $0 [directory with images] [image name]"
 
-if [ -z "$DEPLOY_DIR" ]; then
-    echo "❌ Usage: $0 <path_to_deploy_images>"
-    exit 1
-fi
+BOOT_CONF=""
+for candidate in "$IMAGE_DIR/$IMAGE-$YOCTO_MACHINE"{.rootfs,}.qemuboot.conf; do
+  if [ -f "$candidate" ]; then
+    BOOT_CONF="$candidate"
+    break
+  fi
+done
+[ -n "$BOOT_CONF" ] || die "No $IMAGE for $YOCTO_MACHINE in $IMAGE_DIR that QEMU can start."
 
-if [ ! -d "$DEPLOY_DIR" ]; then
-    echo "❌ Directory does not exist: $DEPLOY_DIR"
-    exit 2
-fi
+boot_conf() {
+  sed -n "s/^$1 = //p" "$BOOT_CONF"
+}
 
-# Find kernel image
-KERNEL_IMAGE=$(find "$DEPLOY_DIR" -type f -name "$QEMU_KERNEL_PATTERN" | sort | head -n 1)
+QEMU_BIN="$(boot_conf qb_system_name)"
+command -v "$QEMU_BIN" >/dev/null || die "Missing required tool: $QEMU_BIN"
 
-# Find rootfs image
-ROOTFS_IMAGE=$(find "$DEPLOY_DIR" -type f -name "$QEMU_ROOTFS_PATTERN" | sort | tail -n 1)
+KERNEL="$IMAGE_DIR/$(boot_conf qb_default_kernel)"
+ROOTFS="$IMAGE_DIR/$(boot_conf image_link_name).$(boot_conf qb_default_fstype)"
+[ -f "$KERNEL" ] || die "Kernel not found: $KERNEL"
+[ -f "$ROOTFS" ] || die "Root filesystem not found: $ROOTFS"
 
-if [ -z "$KERNEL_IMAGE" ] || [ -z "$ROOTFS_IMAGE" ]; then
-    echo "❌ Required images not found in $DEPLOY_DIR"
-    echo "    Kernel: $KERNEL_IMAGE"
-    echo "    RootFS: $ROOTFS_IMAGE"
-    exit 3
-fi
-
-echo "✅ Found Kernel:  $KERNEL_IMAGE"
-echo "✅ Found RootFS:  $ROOTFS_IMAGE"
-echo "🚀 Launching QEMU..."
-
-QEMU_CMD=(
-  "$QEMU_BIN"
-  -m "$QEMU_MEMORY"
-  -kernel "$KERNEL_IMAGE"
-  -drive file="$ROOTFS_IMAGE",format=raw,if=virtio
-  -append "$QEMU_KERNEL_APPEND"
-)
-
-# Optional KVM
-if [ "$QEMU_ENABLE_KVM" = "true" ]; then
-  QEMU_CMD+=("-enable-kvm")
+# Yocto 6.0 compresses the root filesystem. Boot an unpacked copy and keep it,
+# with whatever was changed in the VM, until there is a newer build.
+if [[ "$ROOTFS" == *.zst ]]; then
+  command -v zstd >/dev/null || die "Missing required tool: zstd"
+  UNPACKED="$IMAGE_DIR/qemu-$(basename "${ROOTFS%.zst}")"
+  SOURCE="$(readlink -f "$ROOTFS")"
+  if [ ! -f "$UNPACKED" ] || [ "$SOURCE" -nt "$UNPACKED" ]; then
+    echo "📦 Unpacking $(basename "$ROOTFS")..."
+    zstd --decompress --quiet --force --sparse "$SOURCE" -o "$UNPACKED.partial"
+    mv "$UNPACKED.partial" "$UNPACKED"
+    touch "$UNPACKED"
+  fi
+  ROOTFS="$UNPACKED"
 fi
 
-# Optional graphic mode
-if [ "$QEMU_GRAPHIC_MODE" = "false" ]; then
-  QEMU_CMD+=("-nographic")
+#######################################
+# KVM works only if the guest has the architecture of the host
+
+USE_KVM="false"
+if [ "$QEMU_ENABLE_KVM" != "false" ]; then
+  if [ "$QEMU_BIN" = "qemu-system-$(uname -m)" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    USE_KVM="true"
+  elif [ "$QEMU_ENABLE_KVM" = "true" ]; then
+    die "KVM is not available. Check /dev/kvm and that you are in the kvm group, or set QEMU_ENABLE_KVM=\"auto\"."
+  else
+    echo "ℹ️ KVM is not available, the VM will be slow."
+  fi
 fi
 
-# Network options
-QEMU_CMD+=($QEMU_NET_OPTS)
+#######################################
+# Command line
 
-# Run
-"${QEMU_CMD[@]}"
+# These values hold several options each.
+read -ra MACHINE_ARGS <<<"$(boot_conf qb_machine) $(boot_conf qb_smp) $(boot_conf qb_rng) $(boot_conf qb_opt_append)"
+if [ "$USE_KVM" = "true" ]; then
+  read -ra CPU_ARGS <<<"$(boot_conf qb_cpu_kvm)"
+  CPU_ARGS+=(-enable-kvm)
+else
+  read -ra CPU_ARGS <<<"$(boot_conf qb_cpu)"
+fi
 
-exit 0
+ROOT_DRIVE="$(boot_conf qb_rootfs_opt)"
+if [ -n "$ROOT_DRIVE" ]; then
+  read -ra DRIVE_ARGS <<<"$ROOT_DRIVE"
+  DRIVE_ARGS=("${DRIVE_ARGS[@]/@ROOTFS@/$ROOTFS}")
+else
+  DRIVE_ARGS=(-drive "file=$ROOTFS,format=raw,if=virtio")
+fi
+
+NETDEV="user,id=net0"
+if [ -n "$QEMU_SSH_PORT" ]; then
+  NETDEV+=",hostfwd=tcp:127.0.0.1:$QEMU_SSH_PORT-:22"
+fi
+
+KERNEL_ROOT="$(boot_conf qb_kernel_root)"
+KERNEL_ARGS="root=${KERNEL_ROOT:-/dev/vda} rw ip=dhcp $(boot_conf qb_kernel_cmdline_append)"
+
+if [ "$QEMU_GRAPHIC_MODE" = "true" ]; then
+  read -ra DISPLAY_ARGS <<<"$(boot_conf qb_graphics)"
+  DISPLAY_ARGS+=(-serial mon:stdio)
+else
+  DISPLAY_ARGS=(-nographic)
+  # serial_consoles looks like "115200;ttyS0 115200;ttyS1"
+  read -r console _ <<<"$(boot_conf serial_consoles)"
+  KERNEL_ARGS+=" console=${console#*;}"
+fi
+
+echo "🚀 Starting $(basename "$ROOTFS") in $QEMU_BIN"
+if [ -n "$QEMU_SSH_PORT" ]; then
+  echo "   If the image has an SSH server: ssh -p $QEMU_SSH_PORT root@localhost"
+fi
+exec "$QEMU_BIN" \
+  -m "$QEMU_MEMORY" \
+  "${MACHINE_ARGS[@]}" \
+  "${CPU_ARGS[@]}" \
+  -kernel "$KERNEL" \
+  -append "$KERNEL_ARGS" \
+  "${DRIVE_ARGS[@]}" \
+  -netdev "$NETDEV" -device virtio-net-pci,netdev=net0 \
+  "${DISPLAY_ARGS[@]}" \
+  "${QEMU_EXTRA_ARGS[@]}"
