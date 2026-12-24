@@ -44,8 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {release: wrynose, bitbake: "2.18", mirror: "true"}
-          - {release: scarthgap, bitbake: "2.8", mirror: "false"}
+          - {release: wrynose, bitbake: "2.18", mirror: "true", image: core-image-sato}
+          - {release: scarthgap, bitbake: "2.8", mirror: "false", image: core-image-minimal}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 zstd
@@ -56,7 +56,7 @@ jobs:
           cat >scripts/config.local.cfg <<'CONFIG'
           YOCTO_RELEASE="${{ matrix.release }}"
           BITBAKE_BRANCH="${{ matrix.bitbake }}"
-          YOCTO_IMAGE="core-image-minimal"
+          YOCTO_IMAGE="${{ matrix.image }}"
           YOCTO_USE_SSTATE_MIRROR="${{ matrix.mirror }}"
           YOCTO_EXTRA_CONF='INHERIT += "rm_work"'
           RUN_QEMU_AFTER_BUILD="false"
@@ -67,7 +67,7 @@ jobs:
         run: scripts/yocto_build.sh -p
       - name: Plan the image
         if: env.BUILD == 'false'
-        run: scripts/yocto_build.sh -n core-image-minimal
+        run: scripts/yocto_build.sh -n ${{ matrix.image }}
       - name: Build the image
         if: env.BUILD == 'true'
         run: scripts/yocto_build.sh
